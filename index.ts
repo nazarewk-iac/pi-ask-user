@@ -542,7 +542,11 @@ const PROMPT_SCROLL_HALF_PAGE_DOWN_KEY = Key.ctrl("d");
 
 function getOverlayMaxRenderLinesForRows(rows: number): number {
    const normalizedRows = Number.isFinite(rows) ? Math.max(1, Math.floor(rows)) : 24;
-   const availableRows = Math.max(1, normalizedRows - 2);
+   // Border overhead of a wide terminal wraps to two rows; on a narrow one (a phone
+   // at ~40 cols with the keyboard up) it fits one. Never spend more than a third of
+   // the terminal on chrome — with ~8 usable rows left, the options would vanish.
+   const chromeRows = normalizedRows >= 20 ? 2 : 1;
+   const availableRows = Math.max(1, normalizedRows - chromeRows);
    const ratioRows = Math.max(1, Math.floor(normalizedRows * ASK_OVERLAY_MAX_HEIGHT_RATIO));
    const minimumRows = Math.min(ASK_OVERLAY_MIN_RENDER_LINES, availableRows);
    return Math.min(availableRows, Math.max(minimumRows, ratioRows));
