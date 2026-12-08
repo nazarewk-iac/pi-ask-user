@@ -132,11 +132,21 @@ export function renderSingleSelectRows({
 	const availableRows = safeMaxRows > 1 ? safeMaxRows - 1 : 1;
 
 	if (selectedBlock.lines.length >= availableRows) {
-		const visible = selectedBlock.lines.slice(0, availableRows).map((line) => ({
+		// The selected option alone is taller than the budget (a long description on a
+		// keyboard-shrunk phone screen). Keep its pointer line first — the marker that
+		// says WHICH option is focused must never scroll away — then fill the rest of
+		// the budget with as much description as fits.
+		const head = selectedBlock.lines[0] ?? "";
+		const rest = selectedBlock.lines.slice(1);
+		const bodyRows = Math.max(0, availableRows - 1);
+		const visible = [{ line: head, selected: true }, ...rest.slice(0, bodyRows).map((line) => ({
 			line,
 			selected: true,
-		}));
-		if (safeMaxRows > 1) visible.push({ line: indicator, selected: false });
+		}))];
+		if (visible.length < safeMaxRows && rest.length > bodyRows) {
+			visible.push({ line: `  … +${rest.length - bodyRows} lines`, selected: false });
+		}
+		if (safeMaxRows > 1 && visible.length < safeMaxRows) visible.push({ line: indicator, selected: false });
 		return visible.slice(0, safeMaxRows);
 	}
 
