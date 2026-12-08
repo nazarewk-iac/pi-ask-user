@@ -539,6 +539,14 @@ const PROMPT_SCROLL_HOME_KEY = Key.home;
 const PROMPT_SCROLL_END_KEY = Key.end;
 const PROMPT_SCROLL_HALF_PAGE_UP_KEY = Key.ctrl("u");
 const PROMPT_SCROLL_HALF_PAGE_DOWN_KEY = Key.ctrl("d");
+// Mobile-reachable dialog paging: plain PageUp/PageDown belong to zellij's scrollback and
+// Ctrl+U/D belong to the line editor while typing a freeform answer. Alt+Up/Down and
+// Ctrl+Shift+Up/Down (xterm legacy CSI 1;<mask> A/B) collide with neither the editor nor
+// zellij's default map, so they page the DIALOG in every mode.
+const PROMPT_SCROLL_ALT_UP = "\u001b[1;3A";
+const PROMPT_SCROLL_ALT_DOWN = "\u001b[1;3B";
+const PROMPT_SCROLL_CTRLSHIFT_UP = "\u001b[1;6A";
+const PROMPT_SCROLL_CTRLSHIFT_DOWN = "\u001b[1;6B";
 
 function getOverlayMaxRenderLinesForRows(rows: number): number {
    const normalizedRows = Number.isFinite(rows) ? Math.max(1, Math.floor(rows)) : 24;
@@ -1913,8 +1921,9 @@ class AskComponent extends Container {
          ? literalHint(theme, this.shortcuts.overlayToggle.spec, "hide")
          : null;
       const promptScrollHint = this.displayMode === "overlay" || this.contextExpanded
-         ? literalHint(theme, "PgUp/PgDn", "prompt")
+         ? literalHint(theme, "PgUp/PgDn·Alt+↑/↓", "scroll")
          : null;
+      const altScrollHint = literalHint(theme, "Alt+↑/↓", "scroll");
       const commentHint = this.allowComment && !this.shortcuts.commentToggle.disabled
          ? literalHint(theme, this.shortcuts.commentToggle.spec, "toggle context")
          : null;
@@ -1935,6 +1944,7 @@ class AskComponent extends Container {
             keybindingHint(theme, this.keybindings, "tui.input.newLine", "newline"),
             literalHint(theme, "esc", this.options.length === 0 ? "cancel" : "back"),
             overlayHint,
+            this.promptMaxScrollOffset > 0 ? altScrollHint : null,
             alternateCancelKeys.length > 0 ? literalHint(theme, formatKeyList(alternateCancelKeys), "cancel") : null,
          ]
             .filter((hint): hint is string => !!hint)
@@ -2280,7 +2290,9 @@ class AskComponent extends Container {
    }
 
    private setPromptScrollOffset(nextOffset: number): boolean {
-      if (this.displayMode !== "overlay" && !this.contextExpanded) return false;
+      // The offset cap is computed from what the viewport actually clips, so it is
+      // the honest gate: a shrinking terminal (mobile keyboard) clips the question
+      // even inline with a collapsed context, and Alt-paging must still work there.
       if (this.promptMaxScrollOffset <= 0) return false;
       const clamped = Math.max(0, Math.min(Math.floor(nextOffset), this.promptMaxScrollOffset));
       const changed = clamped !== this.promptScrollOffset;
@@ -2289,18 +2301,29 @@ class AskComponent extends Container {
    }
 
    private handlePromptScrollInput(data: string): boolean {
-      if (this.displayMode !== "overlay" && !this.contextExpanded) return false;
       if (this.promptMaxScrollOffset <= 0) return false;
-      // Prompt scrolling is select-mode only: in freeform/comment modes the
-      // editor owns PageUp/PageDown (tui.editor.pageUp/pageDown) for paging
-      // through long input, so intercepting them here would steal editor keys.
-      if (this.mode !== "select") return false;
+      const altPageUp = matchesKey(data, PROMPT_SCROLL_ALT_UP);
+      const altPageDown = matchesKey(data, PROMPT_SCROLL_ALT_DOWN);
+      const fullPageUp = matchesKey(data, PROMPT_SCROLL_CTRLSHIFT_UP);
+      const fullPageDown = matchesKey(data, PROMPT_SCROLL_CTRLSHIFT_DOWN);
+      if (!altPageUp && !altPageDown && !fullPageUp && !fullPageDown) {
+         if (this.displayMode !== "overlay" && !this.contextExpanded) return false;
+         // Page/Home/End/Ctrl+U/D stay select-mode only: in freeform/comment
+         // modes the editor owns them for paging through long input.
+         if (this.mode !== "select") return false;
+      }
 
       const pageRows = Math.max(1, this.promptViewportRows - 1);
       const halfPageRows = Math.max(1, Math.floor(this.promptViewportRows / 2));
       let handled = false;
 
-      if (matchesKey(data, PROMPT_SCROLL_PAGE_UP_KEY)) {
+      if (altPageUp || fullPageUp) {
+         handled = true;
+         this.setPromptScrollOffset(this.promptScrollOffset - (fullPageUp ? pageRows : halfPageRows));
+      } else if (altPageDown || fullPageDown) {
+         handled = true;
+         this.setPromptScrollOffset(this.promptScrollOffset + (fullPageDown ? pageRows : halfPageRows));
+      } else if (matchesKey(data, PROMPT_SCROLL_PAGE_UP_KEY)) {
          handled = true;
          this.setPromptScrollOffset(this.promptScrollOffset - pageRows);
       } else if (matchesKey(data, PROMPT_SCROLL_PAGE_DOWN_KEY)) {
