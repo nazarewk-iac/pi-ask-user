@@ -1257,6 +1257,11 @@ class AskComponent extends Container {
    private promptViewportRows = 0;
    private contextIsCollapsible = false;
    private contextExpanded = false;
+   // The user's explicit expand/collapse choice for this dialog, once made.
+   // A shrinking terminal (a mobile keyboard opening) re-runs the layout on every resize;
+   // without this the toggle resets to the configured default each time and the
+   // description silently folds back into one line mid-use.
+   private contextExpandedByUser: boolean | undefined;
    // A batch page shows its position in the frame title and a navigation hint.
    private frameTitle = "ask_user";
    private navigationHint: string | null = null;
@@ -1508,7 +1513,7 @@ class AskComponent extends Container {
       // Whenever context becomes collapsible (first render, or a resize that
       // shrinks the viewport) start in the user's preferred state; ctrl+e still
       // toggles from there.
-      this.contextExpanded = value && this.preferExpandedContext;
+      this.contextExpanded = value && (this.contextExpandedByUser ?? this.preferExpandedContext);
       this.updateHelpText();
    }
 
@@ -2087,6 +2092,7 @@ class AskComponent extends Container {
    private toggleContext(): boolean {
       if (this.mode !== "select" || !this.contextIsCollapsible) return false;
       this.contextExpanded = !this.contextExpanded;
+      this.contextExpandedByUser = this.contextExpanded;
       this.promptScrollOffset = 0;
       this.invalidate();
       this.tui.requestRender();
