@@ -27,6 +27,7 @@ import {
    isKeyRepeat,
    Key,
    type Keybinding,
+   type KeyId,
    type KeybindingsManager,
    Markdown,
    type MarkdownTheme,
@@ -543,10 +544,10 @@ const PROMPT_SCROLL_HALF_PAGE_DOWN_KEY = Key.ctrl("d");
 // Ctrl+U/D belong to the line editor while typing a freeform answer. Alt+Up/Down and
 // Ctrl+Shift+Up/Down (xterm legacy CSI 1;<mask> A/B) collide with neither the editor nor
 // zellij's default map, so they page the DIALOG in every mode.
-const PROMPT_SCROLL_ALT_UP = "\u001b[1;3A";
-const PROMPT_SCROLL_ALT_DOWN = "\u001b[1;3B";
-const PROMPT_SCROLL_CTRLSHIFT_UP = "\u001b[1;6A";
-const PROMPT_SCROLL_CTRLSHIFT_DOWN = "\u001b[1;6B";
+const PROMPT_SCROLL_ALT_UP: KeyId = "alt+up";
+const PROMPT_SCROLL_ALT_DOWN: KeyId = "alt+down";
+const PROMPT_SCROLL_CTRLSHIFT_UP: KeyId = "ctrl+shift+up";
+const PROMPT_SCROLL_CTRLSHIFT_DOWN: KeyId = "ctrl+shift+down";
 
 function getOverlayMaxRenderLinesForRows(rows: number): number {
    const normalizedRows = Number.isFinite(rows) ? Math.max(1, Math.floor(rows)) : 24;
