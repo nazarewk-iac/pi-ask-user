@@ -65,6 +65,25 @@ const _require = createRequire(import.meta.url);
 const ASK_USER_VERSION: string = (_require("./package.json") as { version: string }).version;
 
 /**
+ * Cross-extension convention: `double-esc` reads this flag on `globalThis` to leave Esc to an open
+ * ask_user dialog, because pi's extension API exposes no overlay-state accessor and terminal-input
+ * listeners run before overlay/focus routing. Keep the key in sync with
+ * `packages/pi-coding-agent-extensions/double-esc/index.ts`.
+ */
+const ASK_USER_DIALOG_OPEN = Symbol.for("nazarewk-iac:pi-ask-user:dialog-open");
+
+/** Run `fn` with the ask_user dialog-open flag set, clearing it however the dialog ends. */
+async function withDialogOpen<T>(fn: () => Promise<T>): Promise<T> {
+   const flags = globalThis as unknown as Record<symbol, unknown>;
+   flags[ASK_USER_DIALOG_OPEN] = true;
+   try {
+      return await fn();
+   } finally {
+      flags[ASK_USER_DIALOG_OPEN] = undefined;
+   }
+}
+
+/**
  * Emit a flat `{ type: "string", enum: [...] }` JSON Schema instead of the
  * `anyOf`/`oneOf` shape that `Type.Union([Type.Literal()])` produces. Google's
  * function-calling API rejects the union form. Local copy of pi-ai's StringEnum
@@ -2993,12 +3012,16 @@ async function runCustomPrompt<T>(ui: ExtensionUIContext, request: CustomPromptR
          });
       }
 
-      const customResult = signal?.aborted ? null : await ui.custom<T | null>(
-         customFactory,
-         buildCustomUIOptions(displayMode, (handle) => {
-            overlayHandle = handle;
-         }),
-      );
+      const customResult = signal?.aborted
+         ? null
+         : await withDialogOpen(() =>
+              ui.custom<T | null>(
+                 customFactory,
+                 buildCustomUIOptions(displayMode, (handle) => {
+                    overlayHandle = handle;
+                 }),
+              ),
+           );
 
       if (signal?.aborted) return null;
       if (customResult !== undefined) return customResult;
@@ -3448,7 +3471,7 @@ export default function(pi: ExtensionAPI) {
             const prompt = normalizedContext ? `${question}\n\nContext:\n${normalizedContext}` : question;
             const answer = await whileBlocked(pi, () => {
                if (settings.terminalBell && !signal?.aborted) ringDialogBell(ctx.ui);
-               return ctx.ui.input(prompt, "Type your answer...", dialogOpts);
+               return withDialogOpen(() => ctx.ui.input(prompt, "Type your answer...", dialogOpts));
             });
             const response = signal?.aborted ? null : createFreeformResponse(answer);
 
