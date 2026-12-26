@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, mock, onTestFinished, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, mock, onTestFinished, spyOn, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,8 +12,15 @@ import { NATIVE_COMPONENT, type TernContext, type TernEvent, type TernNode } fro
 const realPiTuiExports = { ...realPiTui };
 
 let editorInputs: string[] = [];
-let editorText = "";
+const createdEditors: MockEditor[] = [];
+let pendingEditorText: string | undefined;
 let emittedEvents: Array<{ name: string; payload: any }> = [];
+
+function setEditorText(text: string) {
+   const editor = createdEditors[createdEditors.length - 1];
+   if (editor) editor.setText(text);
+   else pendingEditorText = text;
+}
 
 let isolatedAgentDir: string;
 let originalAgentDir: string | undefined;
@@ -63,41 +70,53 @@ class MockContainer {
 class MockEditor {
    disableSubmit = false;
    onSubmit?: (text: string) => void;
+   private text: string;
 
    constructor(_tui: any, theme: any) {
       if (!theme?.borderColor) {
          throw new TypeError("Cannot read properties of undefined (reading 'borderColor')");
       }
+      this.text = pendingEditorText ?? "";
+      pendingEditorText = undefined;
+      createdEditors.push(this);
    }
 
    handleInput(data?: string) {
       if (typeof data === "string") {
          editorInputs.push(data);
+         if (data.length === 1 && data >= " " && data !== "\x7f") {
+            this.text += data;
+         }
       }
       if (data === "enter") {
-         this.onSubmit?.(editorText);
+         this.onSubmit?.(this.text);
       }
    }
    getText() {
-      return editorText;
+      return this.text;
    }
    getLines() {
-      return editorText.split("\n");
+      return this.text.split("\n");
    }
    getCursor() {
-      return { line: 0, col: editorText.length };
+      return { line: 0, col: this.text.length };
    }
    setText(text = "") {
-      editorText = text;
+      this.text = text;
    }
    render(width = 80) {
       return [
          "─".repeat(width),
-         ...wrapPlainText(editorText, Math.max(1, width - 1)),
+         ...wrapPlainText(this.text, Math.max(1, width - 1)),
          "─".repeat(width),
       ];
    }
 }
+
+beforeEach(() => {
+   createdEditors.length = 0;
+   pendingEditorText = undefined;
+});
 
 function createKeybindings(overrides: Partial<Record<string, string[]>> = {}) {
    const bindings: Record<string, string[]> = {
@@ -1270,7 +1289,7 @@ describe("ask_user", () => {
    test("forwards ctrl+enter to the editor instead of submitting freeform mode", async () => {
       const tool = await setupTool();
       editorInputs = [];
-      editorText = "draft answer";
+      setEditorText("draft answer");
 
       const result = await tool.execute(
          "tool-call-id",
@@ -1693,7 +1712,7 @@ describe("ask_user", () => {
                   // Discriminator: with the env preference applied, the first
                   // enter enters comment mode instead of resolving.
                   expect(resolved).toBeUndefined();
-                  editorText = "Prefer the default browser everywhere.";
+                  setEditorText("Prefer the default browser everywhere.");
                   component.handleInput("enter");
                   return resolved ?? null;
                },
@@ -1811,7 +1830,7 @@ describe("ask_user", () => {
                   component.handleInput("z");
                   component.handleInput("z");
                   component.handleInput("enter");
-                  editorText = "custom from editor";
+                  setEditorText("custom from editor");
                   component.handleInput("enter");
                   return resolved ?? null;
                },
@@ -1826,6 +1845,49 @@ describe("ask_user", () => {
       expect(result.details.cancelled).toBe(false);
       expect(answeredEvent?.payload).toEqual({ question: "Which option should we use?", response: { kind: "freeform" } });
       expect(editorInputs).toEqual(["enter"]);
+   });
+
+   test("handleEditorSubmit persists the freeform draft before submitting", async () => {
+      const tool = await setupTool();
+      let draftAfterSubmit = "";
+
+      const result = await tool.execute(
+         "tool-call-id",
+         {
+            question: "Which option should we use?",
+            options: ["Alpha", "Beta"],
+            allowFreeform: true,
+         },
+         undefined,
+         undefined,
+         {
+            hasUI: true,
+            ui: {
+               custom: async (factory: any) => {
+                  let resolved: any;
+                  const component = factory(
+                     { requestRender() { }, terminal: { rows: 24 } },
+                     createTheme(),
+                     createKeybindings(),
+                     (value: any) => {
+                        resolved = value;
+                     },
+                  );
+
+                  component.handleInput("down");
+                  component.handleInput("down");
+                  component.handleInput("enter");
+                  for (const character of "keep") component.handleInput(character);
+                  component.handleInput("enter");
+                  draftAfterSubmit = (component as any).freeformDraft;
+                  return resolved ?? null;
+               },
+            },
+         },
+      );
+
+      expect(result.details.response).toEqual({ kind: "freeform", text: "keep" });
+      expect(draftAfterSubmit).toBe("keep");
    });
 
    test("shows the remapped cancel key in freeform help text", async () => {
@@ -2924,7 +2986,7 @@ describe("ask_user", () => {
                   component.handleInput("ctrl+g");
                   component.handleInput("enter");
                   expect(resolved).toBeUndefined();
-                  editorText = "Needs audit logging before rollout.";
+                  setEditorText("Needs audit logging before rollout.");
                   component.handleInput("enter");
                   return resolved ?? null;
                },
@@ -2975,7 +3037,7 @@ describe("ask_user", () => {
                   component.handleInput("ctrl+g");
                   component.handleInput("enter");
                   expect(resolved).toBeUndefined();
-                  editorText = "Roll out both behind the same flag.";
+                  setEditorText("Roll out both behind the same flag.");
                   component.handleInput("enter");
                   return resolved ?? null;
                },
@@ -3037,7 +3099,7 @@ describe("ask_user", () => {
                   });
                   ternFreeformLead = ternSheet.c.find((child: any) => child.key === "lead")?.p?.spans;
 
-                  editorText = "extra basil";
+                  setEditorText("extra basil");
                   component.handleInput("enter");
                   return resolved ?? null;
                },
@@ -3115,10 +3177,10 @@ describe("ask_user", () => {
                   component.handleInput("escape");
                   component.handleInput("ctrl+g");
                   component.handleInput("enter");
-                  editorText = "extra basil";
+                  setEditorText("extra basil");
                   component.handleInput("enter");
                   expect(resolved).toBeUndefined();
-                  editorText = "light sauce";
+                  setEditorText("light sauce");
                   component.handleInput("enter");
                   return resolved ?? null;
                },
@@ -3161,7 +3223,7 @@ describe("ask_user", () => {
                   component.handleInput("down");
                   component.handleInput("down");
                   component.handleInput("enter");
-                  editorText = "   ";
+                  setEditorText("   ");
                   component.handleInput("enter");
                   return resolved ?? null;
                },
@@ -4041,7 +4103,7 @@ test("top-level single-question fields sent with questions are ignored (#88)", a
       expect(prompt.render(100).join("\n")).toContain("ask_user [1] 2 · review");
 
       press(prompt, "enter"); // page 1 records Postgres and moves to page 2
-      editorText = "No"; // page 2 has no options, so it opens straight in the editor
+      setEditorText("No"); // page 2 has no options, so it opens straight in the editor
       press(prompt, "enter");
       const review = prompt.render(100).join("\n");
       expect(review).toContain("ask_user 1✓ 2✓ · [review]");
@@ -4130,6 +4192,139 @@ test("top-level single-question fields sent with questions are ignored (#88)", a
       const result = await execution;
       expect(result.details.answers).toEqual([
          { status: "answered", response: { kind: "selection", selections: ["B"] } },
+         { status: "answered", response: { kind: "selection", selections: ["X"] } },
+      ]);
+   });
+
+   test("keeps a page's freeform draft across page switches", async () => {
+      const tool = await setupTool();
+      const { state, custom } = mountBatchPrompt();
+      const execution = tool.execute(
+         "id",
+         {
+            questions: [
+               { question: "First?", options: ["A", "B"], allowFreeform: true },
+               { question: "Second?", options: ["X"] },
+            ],
+         },
+         undefined,
+         undefined,
+         { hasUI: true, ui: { custom } },
+      );
+      const prompt = state.component;
+      press(prompt, "down", "down", "enter"); // page 1 freeform
+      const page1Editor = createdEditors[createdEditors.length - 1];
+      for (const character of "hi") press(prompt, character);
+      expect(page1Editor.getText()).toBe("hi");
+      press(prompt, "tab"); // page 2
+      page1Editor.setText(""); // the native field drops the page's editor text on switch
+      press(prompt, "shift+tab"); // back to page 1
+      expect(page1Editor.getText()).toBe("hi");
+      expect(prompt.render(100).join("\n")).toContain("hi");
+      press(prompt, "enter"); // submit page 1, move to page 2
+      press(prompt, "enter"); // answer page 2, move to review
+      press(prompt, "enter"); // submit review
+      const result = await execution;
+      expect(result.details.answers).toEqual([
+         { status: "answered", response: { kind: "freeform", text: "hi" } },
+         { status: "answered", response: { kind: "selection", selections: ["X"] } },
+      ]);
+   });
+
+   test("keeps a page's comment draft across page switches", async () => {
+      const tool = await setupTool();
+      const { state, custom } = mountBatchPrompt();
+      const execution = tool.execute(
+         "id",
+         {
+            allowComment: true,
+            questions: [
+               { question: "First?", options: ["A", "B"] },
+               { question: "Second?", options: ["X"] },
+            ],
+         },
+         undefined,
+         undefined,
+         { hasUI: true, ui: { custom } },
+      );
+      const prompt = state.component;
+      press(prompt, "ctrl+g", "enter"); // enable comment and open comment mode on page 1
+      const page1Editor = createdEditors[createdEditors.length - 1];
+      for (const character of "why") press(prompt, character);
+      expect(page1Editor.getText()).toBe("why");
+      press(prompt, "tab"); // page 2
+      page1Editor.setText("");
+      press(prompt, "shift+tab"); // back to page 1
+      expect(page1Editor.getText()).toBe("why");
+      press(prompt, "enter"); // submit page 1 comment, move to page 2
+      press(prompt, "enter"); // answer page 2, move to review
+      press(prompt, "enter"); // submit review
+      const result = await execution;
+      expect(result.details.answers).toEqual([
+         { status: "answered", response: { kind: "selection", selections: ["A"], comment: "why" } },
+         { status: "answered", response: { kind: "selection", selections: ["X"] } },
+      ]);
+   });
+
+   test("keeps single-select highlight and multi-select ticks across page switches", async () => {
+      const tool = await setupTool();
+      const { state, custom } = mountBatchPrompt();
+      const execution = tool.execute(
+         "id",
+         {
+            questions: [
+               { question: "Pick one?", options: ["A", "B"] },
+               { question: "Pick many?", options: ["X", "Y"], allowMultiple: true },
+            ],
+         },
+         undefined,
+         undefined,
+         { hasUI: true, ui: { custom } },
+      );
+      const prompt = state.component;
+      press(prompt, "down", "tab"); // highlight B on page 1, move to page 2
+      press(prompt, "space", "down", "space", "tab"); // tick X and Y, move to review
+      press(prompt, "shift+tab"); // back to page 2
+      press(prompt, "shift+tab"); // back to page 1
+      press(prompt, "enter"); // submit B on page 1, move to page 2
+      press(prompt, "enter"); // submit ticks on page 2, move to review
+      press(prompt, "enter"); // submit review
+      const result = await execution;
+      expect(result.details.answers).toEqual([
+         { status: "answered", response: { kind: "selection", selections: ["B"] } },
+         { status: "answered", response: { kind: "selection", selections: ["X", "Y"] } },
+      ]);
+   });
+
+   test("numeric shortcut selects the custom row and an empty submit keeps the batch open", async () => {
+      const tool = await setupTool();
+      const { state, custom } = mountBatchPrompt();
+      const execution = tool.execute(
+         "id",
+         {
+            questions: [
+               { question: "First?", options: ["A"], allowFreeform: true },
+               { question: "Second?", options: ["X"] },
+            ],
+         },
+         undefined,
+         undefined,
+         { hasUI: true, ui: { custom } },
+      );
+      const prompt = state.component;
+      press(prompt, "2");
+      expect(prompt.render(100).join("\n")).not.toContain("Filter: 2");
+      press(prompt, "enter"); // open the custom editor
+      press(prompt, "enter"); // empty submit stays open
+      expect(state.settled).toBe(false);
+      for (const character of "custom") press(prompt, character);
+      press(prompt, "enter"); // submit custom answer, move to page 2
+      press(prompt, "enter"); // answer page 2, move to review
+      press(prompt, "enter"); // submit review
+      const result = await execution;
+      expect(result.details.cancelled).toBe(false);
+      expect(result.details.answers).toEqual([
+         { status: "answered", response: { kind: "freeform", text: "custom" } },
          { status: "answered", response: { kind: "selection", selections: ["X"] } },
       ]);
    });

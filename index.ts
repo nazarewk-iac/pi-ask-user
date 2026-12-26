@@ -1274,9 +1274,9 @@ class WrappedSingleSelectList implements Component {
       }
 
       const numMatch = data.match(/^[1-9]$/);
-      if (numMatch && filteredOptions.length > 0) {
+      if (numMatch && count > 0) {
          const idx = Number.parseInt(numMatch[0], 10) - 1;
-         if (idx >= 0 && idx < filteredOptions.length) {
+         if (idx >= 0 && idx < count) {
             this.selectedIndex = idx;
             this.invalidate();
             return;
@@ -1391,6 +1391,7 @@ class AskComponent extends Container {
       return this._focused;
    }
    set focused(value: boolean) {
+      if (!value && this._focused) this.saveEditorDraft();
       this._focused = value;
       if (this.editor && (this.mode === "freeform" || this.mode === "comment")) {
          (this.editor as any).focused = value;
@@ -2160,7 +2161,7 @@ class AskComponent extends Container {
       return editor;
    }
 
-   private saveEditorDraft(): void {
+   saveEditorDraft(): void {
       if (!this.editor) return;
       const getText = (this.editor as any).getText;
       if (typeof getText !== "function") return;
@@ -2170,6 +2171,14 @@ class AskComponent extends Container {
          this.freeformDraft = currentText;
       } else if (this.mode === "comment") {
          this.commentDraft = currentText;
+      }
+   }
+
+   restoreEditorDraft(): void {
+      if (this.mode === "freeform") {
+         this.setEditorText(this.freeformDraft);
+      } else if (this.mode === "comment") {
+         this.setEditorText(this.commentDraft);
       }
    }
 
@@ -2195,6 +2204,7 @@ class AskComponent extends Container {
 
    private handleEditorSubmit(text: string): void {
       if (this.mode === "freeform") {
+         this.freeformDraft = text;
          if (this.pendingSelections.length > 0) {
             const trimmed = text.trim();
             const wantsComment = this.allowComment && (this.multiSelectList?.isCommentEnabled() ?? false);
@@ -2207,7 +2217,8 @@ class AskComponent extends Container {
             this.onDone(createCombinedResponse(this.pendingSelections, text));
             return;
          }
-         this.onDone(createFreeformResponse(text));
+         const response = createFreeformResponse(text);
+         if (response) this.onDone(response);
          return;
       }
 
@@ -2527,12 +2538,18 @@ class BatchAskComponent implements Component {
 
    private goTo(target: number): void {
       const previous = this.pages[this.current];
-      if (previous) previous.focused = false;
+      if (previous) {
+         previous.saveEditorDraft();
+         previous.focused = false;
+      }
       this.current = target;
       this.confirmingSkips = false;
       this.reviewScrollOffset = 0;
       const next = this.pages[target];
-      if (next) next.focused = this._focused;
+      if (next) {
+         next.focused = this._focused;
+         next.restoreEditorDraft();
+      }
       this.updateChrome();
       this.tui.requestRender();
    }
